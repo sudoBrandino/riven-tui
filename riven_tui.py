@@ -142,6 +142,10 @@ class MainContent(Vertical):
 from search_grid import SearchGridTile, HOVER_DELAY
 
 class RedactingFormatter(logging.Formatter):
+    """Logging formatter that redacts exact secret values from messages.
+    Uses simple replacement (no regex in hot path for safety) but collects
+    all known sensitive keys (including riven_password used for FE auth).
+    """
     def __init__(self, fmt=None, datefmt=None, style='%', patterns=None):
         super().__init__(fmt, datefmt, style)
         self.patterns = patterns or []
@@ -150,6 +154,8 @@ class RedactingFormatter(logging.Formatter):
         msg = super().format(record)
         for pattern in self.patterns:
             if pattern:
+                # Redact exact occurrences. For stronger protection consider
+                # regex word-boundary or Bearer token patterns in a future pass.
                 msg = msg.replace(pattern, "********")
         return msg
 
@@ -218,7 +224,7 @@ class RivenTUI(App):
     def __init__(self):
         super().__init__()
         self.settings = {}
-        # Pre-load settings to get tokens for redaction
+        # Pre-load settings early so redaction can be configured before any logging
         try:
             with open(SETTINGS_PATH, "r") as f:
                 self.settings = json.load(f)
@@ -352,15 +358,27 @@ class RivenTUI(App):
                     pass
 
     def reconfigure_redaction(self):
+        """Collect all sensitive values that must never appear in logs.
+        Includes the Riven backend key, TMDB token, and the frontend login
+        password (used for scrape session authentication).
+        """
         redact_patterns = []
-        if self.settings.get("riven_key"):
-            redact_patterns.append(self.settings["riven_key"])
-        if self.settings.get("tmdb_bearer_token"):
-            redact_patterns.append(self.settings["tmdb_bearer_token"])
+        for key in ("riven_key", "tmdb_bearer_token", "riven_password", "riven_username"):
+            val = self.settings.get(key)
+            if val:
+                redact_patterns.append(val)
+        
+        # Deduplicate while preserving order
+        seen = set()
+        unique_patterns = []
+        for p in redact_patterns:
+            if p not in seen:
+                seen.add(p)
+                unique_patterns.append(p)
         
         for handler in self.logger.handlers:
             if hasattr(handler, "formatter") and isinstance(handler.formatter, RedactingFormatter):
-                handler.formatter.set_patterns(redact_patterns)
+                handler.formatter.set_patterns(unique_patterns)
 
     @on(SettingsView.SettingsChanged)
     def on_settings_changed(self, message: SettingsView.SettingsChanged) -> None:
@@ -601,12 +619,20 @@ class RivenTUI(App):
         log_level = getattr(logging, log_level_str, logging.INFO)
         self.logger.setLevel(log_level)
         
-        # Sensitive tokens to redact
+        # Sensitive tokens to redact (riven_key, TMDB bearer, and riven_password for FE login)
         redact_patterns = []
-        if self.settings.get("riven_key"):
-            redact_patterns.append(self.settings["riven_key"])
-        if self.settings.get("tmdb_bearer_token"):
-            redact_patterns.append(self.settings["tmdb_bearer_token"])
+        for key in ("riven_key", "tmdb_bearer_token", "riven_password", "riven_username"):
+            val = self.settings.get(key)
+            if val:
+                redact_patterns.append(val)
+        
+        # Deduplicate
+        seen = set()
+        unique_patterns = []
+        for p in redact_patterns:
+            if p not in seen:
+                seen.add(p)
+                unique_patterns.append(p)
 
         if not self.logger.handlers:
             # File Handler - FIXED: Use absolute LOGS_DIR constant
