@@ -27,6 +27,9 @@ class AdvancedView(Vertical):
                     yield Input(placeholder="Paste Mdblist ID here...", id="adv-mdblist-input")
                     yield Button("Scan Library", id="btn-adv-scan", variant="primary")
 
+                # Security note: Feature now requires a personal (free) MDBList API key
+                yield Static("[dim]Requires personal MDBList API key (add 'mdblist_api_key' to settings.json; get free at mdblist.com)[/]", classes="advanced-hint")
+
                 yield Static("", id="adv-status-line", classes="advanced-status")
 
                 with Horizontal(id="adv-results-row"):
@@ -282,8 +285,8 @@ class AdvancedView(Vertical):
         self.missing_movies = []
         self.missing_shows = []
 
-        # 1. Fetch paginated Mdblist
-        mdb_items, mdb_err = await self.app.api.get_mdblist_items(val)
+        # 1. Fetch paginated Mdblist (now requires user-provided 'mdblist_api_key' in settings)
+        mdb_items, mdb_err = await self.app.api.get_mdblist_items(val, self.app.settings.get("mdblist_api_key"))
         if mdb_err:
             status.update(f"[red]Mdblist Error: {mdb_err}[/]")
             return

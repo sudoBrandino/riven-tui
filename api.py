@@ -6,7 +6,6 @@ from typing import List, Optional
 
 class RivenAPI:
     def __init__(self, be_base_url, fe_base_url, timeout=10.0):
-        self.mdblist_api_key = "kgx75hvk95is39a6joe68tgux"
         headers = {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
             "Accept": "*/*",
@@ -32,7 +31,13 @@ class RivenAPI:
         self.logger.propagate = True
         self.chafa_semaphore = asyncio.Semaphore(3)
 
-    async def get_mdblist_items(self, list_url_or_id: str):
+    async def get_mdblist_items(self, list_url_or_id: str, api_key: Optional[str] = None):
+        """Fetch items from MDBList. Requires a user-provided personal API key (free at mdblist.com).
+        The previous hardcoded key has been removed for security.
+        """
+        if not api_key:
+            return None, "MDBList API key not configured. Add 'mdblist_api_key' to settings.json (free keys: https://mdblist.com)."
+
         # Handle full URL or just the "user/listname" string
         path = list_url_or_id.replace("https://mdblist.com/lists/", "").replace("https://api.mdblist.com/lists/", "")
         path = path.strip("/")
@@ -44,7 +49,7 @@ class RivenAPI:
         
         while True:
             params = {
-                "apikey": self.mdblist_api_key,
+                "apikey": api_key,
                 "limit": limit,
                 "offset": offset
             }
