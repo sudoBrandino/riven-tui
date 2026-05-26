@@ -248,19 +248,52 @@ class RivenTUI(App):
         self.tui_logger.info(message)
 
     def get_mem_usage(self) -> str:
-        """Reads /proc/self/status to get current RSS memory usage (Linux)."""
-        # CRITICAL FIX: Removed gc.collect() here. Running garbage collection 
-        # every 5 seconds on a timer causes massive, app-wide UI freezing.
+        """Cross-platform memory usage reporting."""
+        import platform
+        import subprocess
+
         try:
-            with open("/proc/self/status", "r") as f:
-                for line in f:
-                    if line.startswith("VmRSS:"):
-                        kb = int(line.split(":")[1].strip().split()[0])
+            system = platform.system()
+
+            if system == "Linux":
+                with open("/proc/self/status", "r") as f:
+                    for line in f:
+                        if line.startswith("VmRSS:"):
+                            kb = int(line.split(":")[1].strip().split()[0])
+                            if kb > 1024 * 1024:
+                                return f"{kb / (1024*1024):.2f} GB"
+                            return f"{kb / 1024:.1f} MB"
+
+            elif system == "Darwin":  # macOS
+                result = subprocess.run(
+                    ["ps", "-o", "rss=", "-p", str(os.getpid())],
+                    capture_output=True, text=True, timeout=2
+                )
+                if result.returncode == 0:
+                    kb = int(result.stdout.strip())
+                    if kb > 1024 * 1024:
+                        return f"{kb / (1024*1024):.2f} GB"
+                    return f"{kb / 1024:.1f} MB"
+
+            elif system == "Windows":
+                # Use tasklist for Windows (less precise but works without extra deps)
+                result = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {os.getpid()}", "/FO", "CSV"],
+                    capture_output=True, text=True, timeout=3
+                )
+                if result.returncode == 0:
+                    lines = result.stdout.strip().splitlines()
+                    if len(lines) > 1:
+                        # Memory is in the 5th column, format like "12,345 K"
+                        mem_str = lines[1].split(',')[4].replace('"', '').replace(',', '').replace(' K', '')
+                        kb = int(mem_str)
                         if kb > 1024 * 1024:
                             return f"{kb / (1024*1024):.2f} GB"
                         return f"{kb / 1024:.1f} MB"
+
         except Exception:
             pass
+
         return "N/A"
 
     def update_ram_display(self) -> None:
