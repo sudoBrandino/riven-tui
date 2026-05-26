@@ -138,9 +138,8 @@ class UpdateScreen(ModalScreen[bool]):
             await asyncio.sleep(1.5)  # Give user a moment to see the preview
 
             # Second confirmation before doing anything destructive
-            details.update("[bold yellow]Review the changes above.[/]\nReady to update now?")
-            # For now we proceed (in a future iteration we can add a real confirmation modal step)
-            # This at least forces a pause.
+            details.update("[bold yellow]Review the changes above.[/]\nReady to update now? (Proceeding in 3 seconds...)")
+            await asyncio.sleep(3)  # Simple delay-based confirmation for now
 
             # Create a safety tag before destructive changes
             import datetime
