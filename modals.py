@@ -215,7 +215,7 @@ class UpdateScreen(ModalScreen[bool]):
             else:
                 details.update("[green]Dependencies updated successfully.[/]")
 
-            details.update("\n[bold cyan]Update complete.[/]\nThe application will now restart...")
+            details.update(f"\n[bold cyan]Update complete.[/]\n[dim]Safety rollback tag: {tag_name}[/]\nThe application will now restart...")
             await asyncio.sleep(1.5)
 
             # Restore stashed changes if we had any
