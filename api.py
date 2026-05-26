@@ -2,6 +2,7 @@ import httpx
 import asyncio
 import logging
 import os
+import shutil
 from typing import List, Optional, Any
 
 # =============================================================================
@@ -525,10 +526,16 @@ class RivenAPI:
             return None, str(e)
 
     async def get_poster_chafa(self, poster_url: str, width: int = 80, height: Optional[int] = None):
-        """Download a poster and convert it to terminal art using chafa (rate-limited)."""
+        """Download a poster and convert it to terminal art using chafa (rate-limited).
+
+        Gracefully handles environments where chafa is not installed.
+        """
+        # Early check for chafa availability (cross-platform friendly)
+        if not shutil.which("chafa"):
+            return None, "chafa not found in PATH"
+
         async with self.chafa_semaphore:
             try:
-                # Use our helper for the HTTP part (supports streaming)
                 async with self._request("GET", poster_url, stream=True) as response:
                     if response.status_code != 200:
                         return None, "Error"
