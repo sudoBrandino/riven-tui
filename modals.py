@@ -196,7 +196,26 @@ class UpdateScreen(ModalScreen[bool]):
 
                 bar.advance(step_increment)
 
-            details.update("[bold green]Update successful![/]\n[cyan]The application will now restart to load the new version...")
+            details.update("[bold green]Code updated successfully.[/]")
+
+            # --- Dependency Update Phase (separate risk) ---
+            details.update("\n[yellow]Updating Python dependencies...[/]")
+            details.update("[dim](This step can sometimes break things. You can re-run `pip install -r requirements.txt` manually later if needed.)[/]")
+
+            pip_proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "pip", "install", "-r", "requirements.txt",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            _, pip_stderr = await pip_proc.communicate()
+
+            if pip_proc.returncode != 0:
+                details.update(f"[red]pip had issues during dependency update.[/]\n[dim]You can run the command manually later.[/]")
+            else:
+                details.update("[green]Dependencies updated successfully.[/]")
+
+            details.update("\n[bold cyan]Update complete.[/]\nThe application will now restart...")
             await asyncio.sleep(1.5)
 
             # Restore stashed changes if we had any
