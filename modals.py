@@ -562,7 +562,9 @@ class ScrapeLogScreen(ModalScreen[dict]):
                             
                         if msg.get("event") == "complete": 
                             break
-                    except: 
+                    except Exception as e:
+                        log_widget.write_line(f"[red]Parse error on line: {e}[/]")
+                        continue
                         continue
                 elif line.startswith("error:"):
                     log_widget.write_line(f"[bold red]BACKEND ERROR:[/] {line}")

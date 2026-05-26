@@ -707,5 +707,22 @@ class RivenAPI:
             return True, resp.json()
         except RivenAPIError as e:
             return False, str(e)
+
+    # --- Compatibility wrappers for the manual TV scrape finalization path ---
+    # These delegate to the unified scrape_session_action. The TV manual scrape
+    # flow in riven_tui.py still calls these directly (should eventually be
+    # consolidated, but these prevent immediate AttributeError crashes).
+
+    async def select_scrape_file(self, session_id: str, payload: dict, riven_key: str):
+        """Compatibility wrapper."""
+        return await self.scrape_session_action(session_id, "select_files", riven_key, {"files": payload})
+
+    async def update_scrape_attributes(self, session_id: str, file_mapping: dict, riven_key: str):
+        """Compatibility wrapper."""
+        return await self.scrape_session_action(session_id, "update_attributes", riven_key, {"mapping": file_mapping})
+
+    async def complete_scrape_session(self, session_id: str, riven_key: str):
+        """Compatibility wrapper."""
+        return await self.scrape_session_action(session_id, "complete", riven_key)
     
     

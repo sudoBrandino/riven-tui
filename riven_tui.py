@@ -222,8 +222,8 @@ class RivenTUI(App):
         try:
             with open(SETTINGS_PATH, "r") as f:
                 self.settings = json.load(f)
-        except:
-            pass
+        except Exception as e:
+            self.tui_logger.warning(f"Failed to preload settings.json: {e}")
 
         self.previous_logs = ""
         self.chafa_available = False
@@ -520,8 +520,8 @@ class RivenTUI(App):
         self.tui_logger.debug(f"Selection changed: {len(self.library_selection)} items selected")
         try:
             self.query_one(Sidebar).update_selection_count(len(self.library_selection))
-        except:
-            pass
+        except Exception as e:
+            self.tui_logger.debug(f"Could not update sidebar selection count: {e}")
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header-bar"):
@@ -2050,25 +2050,34 @@ class RivenTUI(App):
                 file_data = file_mapping[season][episode]
                 file_id_str = str(file_data.get("file_id"))
                 payload_for_select[file_id_str] = file_data
-                
-        success, response = await self.api.select_scrape_file(session_id, payload_for_select, riven_key)
-        if not success:
-            self.notify(f"Error selecting files: {response}", severity="error")
-            return
 
-        await self.start_spinner("Updating scrape attributes...")
-        await self.api.update_scrape_attributes(session_id, file_mapping, riven_key)
-        self.stop_spinner()
-        
-        await self.start_spinner("Completing scrape session...")
-        final_success, final_response = await self.api.complete_scrape_session(session_id, riven_key)
-        self.stop_spinner()
-        
-        if final_success:
-            self.notify("Manual scrape for TV show initiated successfully!", severity="success")
-            await self._refresh_current_item_data_and_ui(delay=self.refresh_delay_seconds) 
-        else:
-            self.notify(f"Finalization Error: {final_response}", severity="error")
+        try:
+            success, response = await self.api.select_scrape_file(session_id, payload_for_select, riven_key)
+            if not success:
+                self.notify(f"Error selecting files: {response}", severity="error")
+                return
+
+            await self.start_spinner("Updating scrape attributes...")
+            success, response = await self.api.update_scrape_attributes(session_id, file_mapping, riven_key)
+            self.stop_spinner()
+            if not success:
+                self.notify(f"Error updating attributes: {response}", severity="error")
+                return
+
+            await self.start_spinner("Completing scrape session...")
+            final_success, final_response = await self.api.complete_scrape_session(session_id, riven_key)
+            self.stop_spinner()
+
+            if final_success:
+                self.notify("Manual scrape for TV show initiated successfully!", severity="success")
+                await self._refresh_current_item_data_and_ui(delay=self.refresh_delay_seconds)
+            else:
+                self.notify(f"Finalization Error: {final_response}", severity="error")
+
+        except Exception as e:
+            self.stop_spinner()
+            self.notify(f"Scrape finalization failed: {e}", severity="error")
+            self.log_message(f"TV Scrape finalization exception: {e}", exc_info=True)
 
     @on(Button.Pressed, "#btn-add")
     async def handle_add(self):
