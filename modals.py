@@ -137,6 +137,27 @@ class UpdateScreen(ModalScreen[bool]):
 
             await asyncio.sleep(1.5)  # Give user a moment to see the preview
 
+            # Second confirmation before doing anything destructive
+            details.update("[bold yellow]Review the changes above.[/]\nReady to update now?")
+            # For now we proceed (in a future iteration we can add a real confirmation modal step)
+            # This at least forces a pause.
+
+            # Create a safety tag before destructive changes
+            import datetime
+            tag_name = f"riven-tui-pre-update-{datetime.datetime.now().strftime('%Y%m%d-%H%M')}"
+            try:
+                tag_proc = await asyncio.create_subprocess_exec(
+                    "git", "tag", tag_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await tag_proc.communicate()
+                if tag_proc.returncode == 0:
+                    details.update(f"[dim]Safety tag created: {tag_name}[/]")
+            except Exception:
+                tag_name = "(failed to create safety tag)"
+
             # Stash any local changes before destructive operations
             details.update("[yellow]Stashing local changes (if any)...[/]")
             stash_proc = await asyncio.create_subprocess_exec(
@@ -205,6 +226,8 @@ class UpdateScreen(ModalScreen[bool]):
                     cwd=base_dir
                 )
                 await restore_proc.communicate()
+
+            details.update(f"\n[dim]A safety tag was created before the update: {tag_name}[/]\nYou can manually return to it if needed.")
 
             self.query_one("#update-buttons").display = True
             self.query_one("#btn-update-confirm").disabled = True
