@@ -210,8 +210,11 @@ class SettingsView(Vertical):
             if mtype == "int":
                 return int(val) if val.isdigit() or (val.startswith("-") and val[1:].isdigit()) else 0
             elif mtype == "float":
-                try: return float(val)
-                except: return 0.0
+                try:
+                    return float(val)
+                except Exception:
+                    # Bad numeric input in settings form - return safe default
+                    return 0.0
             else:
                 return val
         return None
