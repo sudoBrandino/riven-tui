@@ -111,12 +111,26 @@ class UpdateScreen(ModalScreen[bool]):
                 cwd=base_dir
             )
             diff_out, _ = await diff_proc.communicate()
-            commits = diff_out.decode().strip().splitlines()
+            commits = [c for c in diff_out.decode().strip().splitlines() if c]
 
-            if commits and commits[0]:
-                preview = f"Will pull {len(commits)} new commit(s):\n" + "\n".join(commits[:5])
-                if len(commits) > 5:
-                    preview += f"\n... and {len(commits)-5} more"
+            # Also show changed files
+            files_proc = await asyncio.create_subprocess_exec(
+                "git", "diff", "--name-only", "HEAD..origin/main",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            files_out, _ = await files_proc.communicate()
+            changed_files = [f for f in files_out.decode().strip().splitlines() if f]
+
+            if commits:
+                preview = f"Will pull {len(commits)} new commit(s):\n" + "\n".join(commits[:4])
+                if len(commits) > 4:
+                    preview += f"\n... and {len(commits)-4} more"
+                if changed_files:
+                    preview += f"\n\nChanged files ({len(changed_files)}):\n" + "\n".join(changed_files[:6])
+                    if len(changed_files) > 6:
+                        preview += f"\n... and {len(changed_files)-6} more"
                 details.update(f"[cyan]{preview}[/]\n\nProceeding with update...")
             else:
                 details.update("[yellow]No new commits detected. Proceeding anyway...[/]")
