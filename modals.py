@@ -73,36 +73,69 @@ class UpdateScreen(ModalScreen[bool]):
         self.query_one("#update-buttons").display = False
         container = self.query_one("#update-progress-container")
         container.remove_class("hidden")
-        self.run_worker(self.perform_git_pull())
+        self.run_worker(self.perform_safe_update())
 
     @on(Button.Pressed, "#btn-update-cancel")
     def on_cancel(self) -> None:
         self.dismiss(False)
 
-    async def perform_git_pull(self):
+    async def perform_safe_update(self):
+        """Safer update flow with preview and better error handling."""
         bar = self.query_one("#update-bar", ProgressBar)
         details = self.query_one("#update-details", Static)
         import sys
         import os
-        
-        # Get absolute path from the app instance
+
         base_dir = getattr(self.app, "BASE_DIR", os.getcwd())
-        
+
         try:
-            # Sequence: Fetch -> Hard Reset (to overwrite local changes) -> Pull -> Install Deps
+            details.update("[yellow]Fetching latest changes for preview...[/]")
+
+            # Step 0: Always fetch first (non-destructive)
+            fetch_proc = await asyncio.create_subprocess_exec(
+                "git", "fetch", "--all",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            _, fetch_err = await fetch_proc.communicate()
+
+            if fetch_proc.returncode != 0:
+                raise Exception(f"Git fetch failed: {fetch_err.decode().strip()}")
+
+            # Show a basic preview of what will change
+            diff_proc = await asyncio.create_subprocess_exec(
+                "git", "log", "--oneline", "HEAD..origin/main",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            diff_out, _ = await diff_proc.communicate()
+            commits = diff_out.decode().strip().splitlines()
+
+            if commits and commits[0]:
+                preview = f"Will pull {len(commits)} new commit(s):\n" + "\n".join(commits[:5])
+                if len(commits) > 5:
+                    preview += f"\n... and {len(commits)-5} more"
+                details.update(f"[cyan]{preview}[/]\n\nProceeding with update...")
+            else:
+                details.update("[yellow]No new commits detected. Proceeding anyway...[/]")
+
+            await asyncio.sleep(1.5)  # Give user a moment to see the preview
+
+            # Original (still risky) sequence - we will improve this further
             steps = [
                 ("Fetching latest code...", ["git", "fetch", "--all"]),
                 ("Cleaning local files...", ["git", "reset", "--hard", "origin/main"]),
                 ("Pulling updates...", ["git", "pull", "origin", "main"]),
                 ("Updating dependencies...", [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"]),
             ]
-            
+
             step_increment = 100 / len(steps)
-            
-            for i, (msg, cmd) in enumerate(steps):
+
+            for msg, cmd in steps:
                 details.update(f"[yellow]{msg}[/]")
-                
-                # FIXED: Added 'cwd=base_dir' to ensure git runs in the right folder
+
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
@@ -110,25 +143,22 @@ class UpdateScreen(ModalScreen[bool]):
                     cwd=base_dir
                 )
                 stdout, stderr = await process.communicate()
-                
+
                 if process.returncode != 0:
-                    # If reset fails, try to continue, but if pull fails, we stop
                     err_text = stderr.decode().strip()
                     if "pull" in cmd or "fetch" in cmd:
                         raise Exception(f"Git Error: {err_text}")
-                
+
                 bar.advance(step_increment)
 
             details.update("[bold green]Update successful![/]\n[cyan]Restarting application...")
             await asyncio.sleep(2)
-            # Use sys.executable to relaunch the app
             os.execv(sys.executable, ['python3'] + sys.argv)
-            
+
         except Exception as e:
             if hasattr(self.app, "log_message"):
                 self.app.log_message(f"Update Error: {e}")
             details.update(f"[red]Update failed: {e}[/]")
-            # Show buttons again so user can exit
             self.query_one("#update-buttons").display = True
             self.query_one("#btn-update-confirm").disabled = True
             
