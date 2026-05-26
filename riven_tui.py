@@ -276,23 +276,24 @@ class RivenTUI(App):
                     return f"{kb / 1024:.1f} MB"
 
             elif system == "Windows":
-                # Use tasklist for Windows (less precise but works without extra deps)
-                result = subprocess.run(
-                    ["tasklist", "/FI", f"PID eq {os.getpid()}", "/FO", "CSV", "/NH"],
-                    capture_output=True, text=True, timeout=3
-                )
-                if result.returncode == 0:
-                    line = result.stdout.strip().splitlines()
-                    if line:
-                        parts = line[0].split(',')
+                # Use tasklist for Windows (basic but no extra deps)
+                try:
+                    result = subprocess.run(
+                        ["tasklist", "/FI", f"PID eq {os.getpid()}", "/FO", "CSV", "/NH"],
+                        capture_output=True, text=True, timeout=3, encoding="utf-8", errors="ignore"
+                    )
+                    if result.returncode == 0 and result.stdout.strip():
+                        line = result.stdout.strip().splitlines()[0]
+                        parts = [p.strip().strip('"') for p in line.split(',')]
                         if len(parts) >= 5:
-                            # Memory column example: "12,345 K"
-                            mem_str = parts[4].replace('"', '').replace(',', '').strip()
-                            if 'K' in mem_str:
-                                kb = int(mem_str.replace('K', '').strip())
+                            mem_str = parts[4].replace(',', '').replace(' K', '').strip()
+                            if mem_str.isdigit():
+                                kb = int(mem_str)
                                 if kb > 1024 * 1024:
                                     return f"{kb / (1024*1024):.2f} GB"
                                 return f"{kb / 1024:.1f} MB"
+                except Exception:
+                    pass
 
         except Exception:
             pass
