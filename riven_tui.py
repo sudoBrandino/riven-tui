@@ -2213,8 +2213,8 @@ class RivenTUI(App):
         # Update sidebar
         try:
             self.query_one(Sidebar).update_selection_count(len(self.library_selection))
-        except:
-            pass
+        except Exception as e:
+            self.tui_logger.debug(f"Could not update sidebar selection count after add: {e}")
             
         # Refresh current view to show checkmarks
         if self.last_library_filters:
@@ -2232,8 +2232,8 @@ class RivenTUI(App):
         
         try:
             self.query_one(Sidebar).update_selection_count(0)
-        except:
-            pass
+        except Exception as e:
+            self.tui_logger.debug(f"Could not update sidebar selection count after clear: {e}")
         
         # Refresh current library view to update checkboxes
         if self.last_library_filters:
