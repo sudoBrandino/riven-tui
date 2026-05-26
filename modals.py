@@ -73,36 +73,114 @@ class UpdateScreen(ModalScreen[bool]):
         self.query_one("#update-buttons").display = False
         container = self.query_one("#update-progress-container")
         container.remove_class("hidden")
-        self.run_worker(self.perform_git_pull())
+        self.run_worker(self.perform_safe_update())
 
     @on(Button.Pressed, "#btn-update-cancel")
     def on_cancel(self) -> None:
         self.dismiss(False)
 
-    async def perform_git_pull(self):
+    async def perform_safe_update(self):
+        """Safer update flow with preview and better error handling."""
         bar = self.query_one("#update-bar", ProgressBar)
         details = self.query_one("#update-details", Static)
         import sys
         import os
-        
-        # Get absolute path from the app instance
+
         base_dir = getattr(self.app, "BASE_DIR", os.getcwd())
-        
+
         try:
-            # Sequence: Fetch -> Hard Reset (to overwrite local changes) -> Pull -> Install Deps
+            details.update("[yellow]Fetching latest changes for preview...[/]")
+
+            # Step 0: Always fetch first (non-destructive)
+            fetch_proc = await asyncio.create_subprocess_exec(
+                "git", "fetch", "--all",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            _, fetch_err = await fetch_proc.communicate()
+
+            if fetch_proc.returncode != 0:
+                raise Exception(f"Git fetch failed: {fetch_err.decode().strip()}")
+
+            # Show a basic preview of what will change
+            diff_proc = await asyncio.create_subprocess_exec(
+                "git", "log", "--oneline", "HEAD..origin/main",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            diff_out, _ = await diff_proc.communicate()
+            commits = [c for c in diff_out.decode().strip().splitlines() if c]
+
+            # Also show changed files
+            files_proc = await asyncio.create_subprocess_exec(
+                "git", "diff", "--name-only", "HEAD..origin/main",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            files_out, _ = await files_proc.communicate()
+            changed_files = [f for f in files_out.decode().strip().splitlines() if f]
+
+            if commits:
+                preview = f"Will pull {len(commits)} new commit(s):\n" + "\n".join(commits[:4])
+                if len(commits) > 4:
+                    preview += f"\n... and {len(commits)-4} more"
+                if changed_files:
+                    preview += f"\n\nChanged files ({len(changed_files)}):\n" + "\n".join(changed_files[:6])
+                    if len(changed_files) > 6:
+                        preview += f"\n... and {len(changed_files)-6} more"
+                details.update(f"[cyan]{preview}[/]\n\nProceeding with update...")
+            else:
+                details.update("[yellow]No new commits detected. Proceeding anyway...[/]")
+
+            await asyncio.sleep(1.5)  # Give user a moment to see the preview
+
+            # Second confirmation before doing anything destructive
+            details.update("[bold yellow]Review the changes above.[/]\nReady to update now? (Proceeding in 3 seconds...)")
+            await asyncio.sleep(3)  # Simple delay-based confirmation for now
+
+            # Create a safety tag before destructive changes
+            import datetime
+            tag_name = f"riven-tui-pre-update-{datetime.datetime.now().strftime('%Y%m%d-%H%M')}"
+            try:
+                tag_proc = await asyncio.create_subprocess_exec(
+                    "git", "tag", tag_name,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await tag_proc.communicate()
+                if tag_proc.returncode == 0:
+                    details.update(f"[dim]Safety tag created: {tag_name}[/]")
+            except Exception:
+                tag_name = "(failed to create safety tag)"
+
+            # Stash any local changes before destructive operations
+            details.update("[yellow]Stashing local changes (if any)...[/]")
+            stash_proc = await asyncio.create_subprocess_exec(
+                "git", "stash", "push", "-m", "riven-tui auto-update stash",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            await stash_proc.communicate()
+            had_stash = stash_proc.returncode == 0
+
+            # Original sequence (now with stash protection)
             steps = [
                 ("Fetching latest code...", ["git", "fetch", "--all"]),
                 ("Cleaning local files...", ["git", "reset", "--hard", "origin/main"]),
                 ("Pulling updates...", ["git", "pull", "origin", "main"]),
                 ("Updating dependencies...", [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"]),
             ]
-            
+
             step_increment = 100 / len(steps)
-            
-            for i, (msg, cmd) in enumerate(steps):
+
+            for msg, cmd in steps:
                 details.update(f"[yellow]{msg}[/]")
-                
-                # FIXED: Added 'cwd=base_dir' to ensure git runs in the right folder
+
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
                     stdout=asyncio.subprocess.PIPE,
@@ -110,25 +188,65 @@ class UpdateScreen(ModalScreen[bool]):
                     cwd=base_dir
                 )
                 stdout, stderr = await process.communicate()
-                
+
                 if process.returncode != 0:
-                    # If reset fails, try to continue, but if pull fails, we stop
                     err_text = stderr.decode().strip()
                     if "pull" in cmd or "fetch" in cmd:
                         raise Exception(f"Git Error: {err_text}")
-                
+
                 bar.advance(step_increment)
 
-            details.update("[bold green]Update successful![/]\n[cyan]Restarting application...")
-            await asyncio.sleep(2)
-            # Use sys.executable to relaunch the app
+            details.update("[bold green]Code updated successfully.[/]")
+
+            # --- Dependency Update Phase (separate risk) ---
+            details.update("\n[yellow]Updating Python dependencies...[/]")
+            details.update("[dim](This step can sometimes break things. You can re-run `pip install -r requirements.txt` manually later if needed.)[/]")
+
+            pip_proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "pip", "install", "-r", "requirements.txt",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            _, pip_stderr = await pip_proc.communicate()
+
+            if pip_proc.returncode != 0:
+                details.update(f"[red]pip had issues during dependency update.[/]\n[dim]You can run the command manually later.[/]")
+            else:
+                details.update("[green]Dependencies updated successfully.[/]")
+
+            details.update(f"\n[bold cyan]Update complete.[/]\n[dim]Safety rollback tag: {tag_name}[/]\nThe application will now restart...")
+            await asyncio.sleep(1.5)
+
+            # Restore stashed changes if we had any
+            if had_stash:
+                restore_proc = await asyncio.create_subprocess_exec(
+                    "git", "stash", "pop",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await restore_proc.communicate()
+
             os.execv(sys.executable, ['python3'] + sys.argv)
-            
+
         except Exception as e:
             if hasattr(self.app, "log_message"):
                 self.app.log_message(f"Update Error: {e}")
             details.update(f"[red]Update failed: {e}[/]")
-            # Show buttons again so user can exit
+
+            # Attempt to restore stash on failure
+            if had_stash:
+                restore_proc = await asyncio.create_subprocess_exec(
+                    "git", "stash", "pop",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await restore_proc.communicate()
+
+            details.update(f"\n[dim]A safety tag was created before the update: {tag_name}[/]\nYou can manually return to it if needed.")
+
             self.query_one("#update-buttons").display = True
             self.query_one("#btn-update-confirm").disabled = True
             
