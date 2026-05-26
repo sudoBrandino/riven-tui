@@ -196,8 +196,8 @@ class UpdateScreen(ModalScreen[bool]):
 
                 bar.advance(step_increment)
 
-            details.update("[bold green]Update successful![/]\n[cyan]Restarting application...")
-            await asyncio.sleep(2)
+            details.update("[bold green]Update successful![/]\n[cyan]The application will now restart to load the new version...")
+            await asyncio.sleep(1.5)
 
             # Restore stashed changes if we had any
             if had_stash:
