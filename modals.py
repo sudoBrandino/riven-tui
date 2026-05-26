@@ -123,7 +123,18 @@ class UpdateScreen(ModalScreen[bool]):
 
             await asyncio.sleep(1.5)  # Give user a moment to see the preview
 
-            # Original (still risky) sequence - we will improve this further
+            # Stash any local changes before destructive operations
+            details.update("[yellow]Stashing local changes (if any)...[/]")
+            stash_proc = await asyncio.create_subprocess_exec(
+                "git", "stash", "push", "-m", "riven-tui auto-update stash",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=base_dir
+            )
+            await stash_proc.communicate()
+            had_stash = stash_proc.returncode == 0
+
+            # Original sequence (now with stash protection)
             steps = [
                 ("Fetching latest code...", ["git", "fetch", "--all"]),
                 ("Cleaning local files...", ["git", "reset", "--hard", "origin/main"]),
@@ -153,12 +164,34 @@ class UpdateScreen(ModalScreen[bool]):
 
             details.update("[bold green]Update successful![/]\n[cyan]Restarting application...")
             await asyncio.sleep(2)
+
+            # Restore stashed changes if we had any
+            if had_stash:
+                restore_proc = await asyncio.create_subprocess_exec(
+                    "git", "stash", "pop",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await restore_proc.communicate()
+
             os.execv(sys.executable, ['python3'] + sys.argv)
 
         except Exception as e:
             if hasattr(self.app, "log_message"):
                 self.app.log_message(f"Update Error: {e}")
             details.update(f"[red]Update failed: {e}[/]")
+
+            # Attempt to restore stash on failure
+            if had_stash:
+                restore_proc = await asyncio.create_subprocess_exec(
+                    "git", "stash", "pop",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=base_dir
+                )
+                await restore_proc.communicate()
+
             self.query_one("#update-buttons").display = True
             self.query_one("#btn-update-confirm").disabled = True
             
