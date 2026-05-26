@@ -192,7 +192,9 @@ class DashboardView(Vertical):
                 
                 pill.update(content)
                 pill.set_classes(f"db-service-pill pill-{status}")
-            except: pass
+            except Exception as e:
+                # Defensive during rapid refreshes or when pills are conditionally rendered
+                self.app.tui_logger.debug(f"Dashboard service pill update skipped for {s_name}: {e}")
 
     async def update_states_overview(self, states: dict):
         order = ["Completed", "PartiallyCompleted", "Indexed", "Ongoing", "Unreleased", "Unknown", "Paused", "Failed", "Scraped", "Downloaded", "Symlinked", "Requested"]
@@ -203,7 +205,9 @@ class DashboardView(Vertical):
                 count = states.get(state, 0)
                 count_label.update(str(count))
                 tile.remove_class("hidden")
-            except: pass
+            except Exception as e:
+                # Defensive during rapid refreshes or partial state data
+                self.app.tui_logger.debug(f"Dashboard state tile update skipped for {state}: {e}")
 
     async def update_stats(self, stats: dict, health_ok: bool):
         stats_label = self.query_one("#db-stats-label", Label)

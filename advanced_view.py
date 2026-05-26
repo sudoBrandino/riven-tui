@@ -282,8 +282,10 @@ class AdvancedView(Vertical):
         self.missing_movies = []
         self.missing_shows = []
 
-        # 1. Fetch paginated Mdblist
-        mdb_items, mdb_err = await self.app.api.get_mdblist_items(val)
+        # 1. Fetch paginated Mdblist (requires personal 'mdblist_api_key' in settings.json)
+        mdb_items, mdb_err = await self.app.api.get_mdblist_items(
+            val, self.app.settings.get("mdblist_api_key")
+        )
         if mdb_err:
             status.update(f"[red]Mdblist Error: {mdb_err}[/]")
             return
