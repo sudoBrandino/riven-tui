@@ -248,55 +248,111 @@ class RivenTUI(App):
         self.tui_logger.info(message)
 
     def get_mem_usage(self) -> str:
-        """Cross-platform memory usage reporting."""
+        """Cross-platform memory usage reporting for the TUI process.
+
+        Uses lightweight native facilities (/proc, ps, tasklist) with fallbacks
+        for reliability across Linux, macOS, and Windows. No third-party deps.
+        """
         import platform
         import subprocess
+        import re
+        import csv
+        import io
 
-        try:
-            system = platform.system()
+        def _format_kb(kb: int) -> str:
+            if kb > 1024 * 1024:
+                return f"{kb / (1024*1024):.2f} GB"
+            return f"{kb / 1024:.1f} MB"
 
-            if system == "Linux":
-                with open("/proc/self/status", "r") as f:
-                    for line in f:
-                        if line.startswith("VmRSS:"):
-                            kb = int(line.split(":")[1].strip().split()[0])
-                            if kb > 1024 * 1024:
-                                return f"{kb / (1024*1024):.2f} GB"
-                            return f"{kb / 1024:.1f} MB"
-
-            elif system == "Darwin":  # macOS
+        def _rss_from_ps(pid: int) -> int | None:
+            """Best-effort RSS via ps (works on macOS/Linux, many containers)."""
+            try:
                 result = subprocess.run(
-                    ["ps", "-o", "rss=", "-p", str(os.getpid())],
+                    ["ps", "-o", "rss=", "-p", str(pid)],
                     capture_output=True, text=True, timeout=2
                 )
                 if result.returncode == 0:
-                    kb = int(result.stdout.strip())
-                    if kb > 1024 * 1024:
-                        return f"{kb / (1024*1024):.2f} GB"
-                    return f"{kb / 1024:.1f} MB"
+                    out = result.stdout.strip()
+                    if out.isdigit():
+                        return int(out)
+            except Exception:
+                pass
+            return None
+
+        try:
+            system = platform.system()
+            pid = os.getpid()
+            kb: int | None = None
+
+            if system == "Linux":
+                # Preferred: /proc (no subprocess, accurate resident set)
+                try:
+                    with open("/proc/self/status", "r") as f:
+                        for line in f:
+                            if line.startswith("VmRSS:"):
+                                kb_str = line.split(":")[1].strip().split()[0]
+                                kb = int(kb_str)
+                                break
+                except Exception:
+                    pass
+                if kb is None:
+                    kb = _rss_from_ps(pid)
+
+            elif system == "Darwin":  # macOS
+                kb = _rss_from_ps(pid)
 
             elif system == "Windows":
-                # Use tasklist for Windows (basic but no extra deps)
+                # tasklist is built-in on Windows; CSV output with /NH for headerless
                 try:
                     result = subprocess.run(
-                        ["tasklist", "/FI", f"PID eq {os.getpid()}", "/FO", "CSV", "/NH"],
+                        ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                         capture_output=True, text=True, timeout=3, encoding="utf-8", errors="ignore"
                     )
                     if result.returncode == 0 and result.stdout.strip():
-                        line = result.stdout.strip().splitlines()[0]
-                        parts = [p.strip().strip('"') for p in line.split(',')]
-                        if len(parts) >= 5:
-                            mem_str = parts[4].replace(',', '').replace(' K', '').strip()
-                            if mem_str.isdigit():
-                                kb = int(mem_str)
-                                if kb > 1024 * 1024:
-                                    return f"{kb / (1024*1024):.2f} GB"
-                                return f"{kb / 1024:.1f} MB"
+                        output = result.stdout.strip()
+                        # Use csv.reader for correct handling of quoted fields containing commas (e.g. "16,528 K")
+                        kb = None
+                        try:
+                            reader = csv.reader(io.StringIO(output), quoting=csv.QUOTE_MINIMAL)
+                            for row in reader:
+                                if len(row) >= 5:
+                                    mem_field = row[4].strip()
+                                    m = re.search(r'([\d,\.]+)\s*([KM])?', mem_field, re.IGNORECASE)
+                                    if m:
+                                        num_str = m.group(1).replace(',', '').replace('.', '').strip()
+                                        if num_str.isdigit():
+                                            kb = int(num_str)
+                                            if (m.group(2) or '').upper() == 'M':
+                                                kb *= 1024
+                                    break  # only first data row
+                        except Exception:
+                            pass
+                        if kb is None:
+                            # Last-resort: last numeric+unit in output (mem is rightmost)
+                            matches = list(re.finditer(r'([\d,\.]+)\s*([KM])?', output, re.IGNORECASE))
+                            if matches:
+                                last = matches[-1]
+                                num_str = last.group(1).replace(',', '').replace('.', '').strip()
+                                if num_str.isdigit():
+                                    kb = int(num_str)
+                                    if (last.group(2) or '').upper() == 'M':
+                                        kb *= 1024
                 except Exception:
                     pass
 
-        except Exception:
-            pass
+            if kb is not None and kb > 0:
+                return _format_kb(kb)
+
+        except Exception as e:
+            # Throttle debug logging (timer calls this every 5s; avoid log spam)
+            now = time.time()
+            last = getattr(self, "_ram_last_log", 0)
+            if (now - last) > 60:
+                try:
+                    self.tui_logger.debug(f"get_mem_usage failed: {e}")
+                    self._ram_last_log = now
+                except Exception:
+                    pass
 
         return "N/A"
 

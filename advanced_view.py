@@ -188,8 +188,10 @@ class AdvancedView(Vertical):
             header = self.query_one(header_id, Static)
             arrow = "▼" if show else "▶"
             header.update(f"{label} {arrow}")
-        except:
-            pass
+        except Exception as e:
+            # Defensive for timing / widget lifecycle issues in Textual
+            if hasattr(self.app, "tui_logger"):
+                self.app.tui_logger.debug(f"Panel update failed for {label}: {e}")
 
     def on_click(self, event) -> None:
         if event.widget.id == "mdblist-header":

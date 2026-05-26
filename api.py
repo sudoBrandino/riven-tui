@@ -530,8 +530,9 @@ class RivenAPI:
 
         Gracefully handles environments where chafa is not installed.
         """
-        # Early check for chafa availability (cross-platform friendly)
-        if not shutil.which("chafa"):
+        # Early check for chafa availability (cross-platform friendly; use resolved path for exec reliability)
+        chafa_cmd = shutil.which("chafa")
+        if not chafa_cmd:
             return None, "chafa not found in PATH"
 
         async with self.chafa_semaphore:
@@ -545,7 +546,7 @@ class RivenAPI:
                     env["TERM"] = "xterm-256color"
 
                     process = await asyncio.create_subprocess_exec(
-                        "chafa",
+                        chafa_cmd,
                         "--format",
                         "symbols",
                         "--size",

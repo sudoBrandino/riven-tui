@@ -67,8 +67,10 @@ class StateListItem(ListItem):
         self.set_class(value, "-selected")
         try:
             self.query_one(SelectionSquare).update_value(value)
-        except:
-            pass
+        except Exception as e:
+            # Defensive for timing/widget lifecycle issues in Textual
+            if hasattr(self.app, "tui_logger"):
+                self.app.tui_logger.debug(f"SelectionSquare update failed: {e}")
 
     def on_click(self) -> None:
         self.selected = not self.selected

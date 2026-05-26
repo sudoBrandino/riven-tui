@@ -115,8 +115,10 @@ class LibraryItemCard(ListItem):
         self.set_class(value, "-selected")
         try:
             self.query_one(SelectionSquare).update_value(value)
-        except:
-            pass
+        except Exception as e:
+            # Defensive for widget lifecycle / timing issues in Textual
+            if hasattr(self.app, "tui_logger"):
+                self.app.tui_logger.debug(f"LibraryItemCard SelectionSquare update failed: {e}")
 
     @on(SelectionSquare.Toggle)
     def handle_square_toggle(self) -> None:
@@ -128,7 +130,9 @@ class LibraryItemCard(ListItem):
         
         def to_int(val):
             try: return int(val)
-            except: return None
+            except Exception:
+                # Bad conversion in search result parsing - return safe default
+                return None
 
         s_int = to_int(self.s_num)
         e_int = to_int(self.e_num)

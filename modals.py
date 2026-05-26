@@ -85,15 +85,19 @@ class UpdateScreen(ModalScreen[bool]):
         details = self.query_one("#update-details", Static)
         import sys
         import os
+        import shutil
 
         base_dir = getattr(self.app, "BASE_DIR", os.getcwd())
+
+        # Resolve git robustly across platforms (git.exe / git.cmd on Windows, etc.)
+        git_cmd = shutil.which("git") or "git"
 
         try:
             details.update("[yellow]Fetching latest changes for preview...[/]")
 
             # Step 0: Always fetch first (non-destructive)
             fetch_proc = await asyncio.create_subprocess_exec(
-                "git", "fetch", "--all",
+                git_cmd, "fetch", "--all",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=base_dir
@@ -105,7 +109,7 @@ class UpdateScreen(ModalScreen[bool]):
 
             # Show a basic preview of what will change
             diff_proc = await asyncio.create_subprocess_exec(
-                "git", "log", "--oneline", "HEAD..origin/main",
+                git_cmd, "log", "--oneline", "HEAD..origin/main",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=base_dir
@@ -115,7 +119,7 @@ class UpdateScreen(ModalScreen[bool]):
 
             # Also show changed files
             files_proc = await asyncio.create_subprocess_exec(
-                "git", "diff", "--name-only", "HEAD..origin/main",
+                git_cmd, "diff", "--name-only", "HEAD..origin/main",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=base_dir
@@ -146,7 +150,7 @@ class UpdateScreen(ModalScreen[bool]):
             tag_name = f"riven-tui-pre-update-{datetime.datetime.now().strftime('%Y%m%d-%H%M')}"
             try:
                 tag_proc = await asyncio.create_subprocess_exec(
-                    "git", "tag", tag_name,
+                    git_cmd, "tag", tag_name,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=base_dir
@@ -160,7 +164,7 @@ class UpdateScreen(ModalScreen[bool]):
             # Stash any local changes before destructive operations
             details.update("[yellow]Stashing local changes (if any)...[/]")
             stash_proc = await asyncio.create_subprocess_exec(
-                "git", "stash", "push", "-m", "riven-tui auto-update stash",
+                git_cmd, "stash", "push", "-m", "riven-tui auto-update stash",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=base_dir
@@ -170,9 +174,9 @@ class UpdateScreen(ModalScreen[bool]):
 
             # Original sequence (now with stash protection)
             steps = [
-                ("Fetching latest code...", ["git", "fetch", "--all"]),
-                ("Cleaning local files...", ["git", "reset", "--hard", "origin/main"]),
-                ("Pulling updates...", ["git", "pull", "origin", "main"]),
+                ("Fetching latest code...", [git_cmd, "fetch", "--all"]),
+                ("Cleaning local files...", [git_cmd, "reset", "--hard", "origin/main"]),
+                ("Pulling updates...", [git_cmd, "pull", "origin", "main"]),
                 ("Updating dependencies...", [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"]),
             ]
 
@@ -221,14 +225,16 @@ class UpdateScreen(ModalScreen[bool]):
             # Restore stashed changes if we had any
             if had_stash:
                 restore_proc = await asyncio.create_subprocess_exec(
-                    "git", "stash", "pop",
+                    git_cmd, "stash", "pop",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=base_dir
                 )
                 await restore_proc.communicate()
 
-            os.execv(sys.executable, ['python3'] + sys.argv)
+            # Portable restart using the actual python executable (works on macOS, Linux, Windows)
+            restart_argv = [sys.executable] + sys.argv[1:]
+            os.execv(sys.executable, restart_argv)
 
         except Exception as e:
             if hasattr(self.app, "log_message"):
@@ -238,7 +244,7 @@ class UpdateScreen(ModalScreen[bool]):
             # Attempt to restore stash on failure
             if had_stash:
                 restore_proc = await asyncio.create_subprocess_exec(
-                    "git", "stash", "pop",
+                    git_cmd, "stash", "pop",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=base_dir
